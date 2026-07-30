@@ -1,11 +1,13 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Post,
+  Query,
   Request,
-  ForbiddenException,
 } from '@nestjs/common';
 import { Roles } from '../roles/roles.decorator';
 import { Role } from '../roles/roles.enum';
@@ -24,16 +26,29 @@ export class AttendanceController {
 
   @Get('me')
   @Roles(Role.Student)
-  async getMyAttendance(@Request() req) {
+  async getMyAttendance(@Request() req, @Query('groupId') groupId?: string) {
+    if (!groupId) {
+      throw new BadRequestException('groupId is required');
+    }
+
     return this.attendanceService.getByUserForActor(
       req.user.userId,
+      groupId,
       req.user as AuthenticatedUser,
     );
   }
 
   @Get('user/:userId')
   @Roles(Role.Admin, Role.Teacher, Role.Owner, Role.Student, Role.Extra)
-  async getByUser(@Param() params: UserIdParamDto, @Request() req) {
+  async getByUser(
+    @Param() params: UserIdParamDto,
+    @Request() req,
+    @Query('groupId') groupId?: string,
+  ) {
+    if (!groupId) {
+      throw new BadRequestException('groupId is required');
+    }
+
     const { userId } = params;
     if (req.user.role === Role.Student && req.user.userId !== userId) {
       throw new ForbiddenException(
@@ -43,6 +58,7 @@ export class AttendanceController {
 
     return this.attendanceService.getByUserForActor(
       userId,
+      groupId,
       req.user as AuthenticatedUser,
     );
   }

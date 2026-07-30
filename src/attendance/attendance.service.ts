@@ -62,36 +62,51 @@ export class AttendanceService {
     return branchIds;
   }
 
-  private async getTeacherVisibleStudentIds(
-    teacherId: string,
-  ): Promise<string[]> {
-    const [groups, schedules] = await Promise.all([
-      this.groupModel
-        .find({ teacher: teacherId }, { students: 1 })
-        .lean()
-        .exec(),
-      this.scheduleModel
-        .find({ teacher: teacherId }, { students: 1 })
-        .lean()
-        .exec(),
-    ]);
+  private normalizeDate(value: string | Date): Date {
+    const date = new Date(value);
+    date.setUTCHours(0, 0, 0, 0);
+    return date;
+  }
 
-    const studentIds = new Set<string>();
-    for (const collection of [groups, schedules]) {
-      for (const item of collection) {
-        const students = Array.isArray(item.students) ? item.students : [];
-        for (const studentId of students) {
-          studentIds.add(String(studentId));
-        }
-      }
+  private getDayRange(value: string | Date) {
+    const start = this.normalizeDate(value);
+    const end = new Date(start);
+    end.setUTCHours(23, 59, 59, 999);
+
+    return { start, end };
+  }
+
+  private async assertActorCanAccessGroup(
+    actor: AuthenticatedUser,
+    groupId: string,
+  ): Promise<void> {
+    if (!groupId) {
+      throw new BadRequestException('groupId is required');
     }
 
-    return [...studentIds];
+    const group = await this.groupModel.findById(groupId).lean().exec();
+    if (!group) {
+      throw new NotFoundException('Group not found');
+    }
+
+    if (actor.role === Role.Teacher) {
+      if (String(group.teacher) !== actor.userId) {
+        throw new ForbiddenException(
+          'Teachers can access attendance only for their own group',
+        );
+      }
+      return;
+    }
+
+    if (actor.role === Role.Student) {
+      return;
+    }
   }
 
   private async assertActorCanAccessStudent(
     actor: AuthenticatedUser,
     userId: string,
+    groupId?: string,
   ): Promise<StudentDocument> {
     const student = await this.studentModel.findById(userId).exec();
     if (!student) {
@@ -131,34 +146,35 @@ export class AttendanceService {
     }
 
     if (actor.role === Role.Teacher) {
-      const visibleStudentIds = await this.getTeacherVisibleStudentIds(
-        actor.userId,
-      );
-      if (visibleStudentIds.includes(String(student._id))) {
-        return student;
+      await this.assertActorCanAccessGroup(actor, groupId ?? '');
+
+      const group = await this.groupModel.findById(groupId).lean().exec();
+      if (!group) {
+        throw new NotFoundException('Group not found');
       }
 
-      throw new ForbiddenException(
-        'Teachers can access attendance only for their assigned students',
-      );
+      const isAssignedStudent =
+        Array.isArray(group.students) &&
+        group.students.some(
+          (studentId) => String(studentId) === String(student._id),
+        );
+
+      if (!isAssignedStudent) {
+        throw new ForbiddenException(
+          'Teachers can access attendance only for students in their assigned group',
+        );
+      }
+
+      return student;
     }
 
     throw new ForbiddenException('No access to attendance');
   }
 
-  private getDayRange(value: Date) {
-    const start = new Date(value);
-    start.setUTCHours(0, 0, 0, 0);
-
-    const end = new Date(value);
-    end.setUTCHours(23, 59, 59, 999);
-
-    return { start, end };
-  }
-
   private async ensureStudentIsEnrolled(
     schedule: ScheduleDocument,
     userId: string,
+    groupId?: string,
   ): Promise<void> {
     const inScheduleStudents =
       Array.isArray(schedule.students) &&
@@ -168,11 +184,24 @@ export class AttendanceService {
       return;
     }
 
-    if (!schedule.group) {
+    const targetGroupId = groupId ? String(groupId) : undefined;
+    if (!targetGroupId && !schedule.group) {
       throw new BadRequestException('Student is not assigned to this schedule');
     }
 
-    const group = await this.groupModel.findById(schedule.group).lean().exec();
+    const resolvedGroupId =
+      targetGroupId ?? (schedule.group ? String(schedule.group) : undefined);
+    if (!resolvedGroupId) {
+      throw new BadRequestException('Student is not assigned to this schedule');
+    }
+
+    if (schedule.group && String(schedule.group) !== resolvedGroupId) {
+      throw new BadRequestException(
+        'Student is not assigned to the selected group',
+      );
+    }
+
+    const group = await this.groupModel.findById(resolvedGroupId).lean().exec();
     const inGroup =
       Array.isArray(group?.students) &&
       group.students.some((studentId) => String(studentId) === userId);
@@ -198,20 +227,16 @@ export class AttendanceService {
       return schedule;
     }
 
-    const attendanceDate = new Date(body.date);
-    const { start, end } = this.getDayRange(attendanceDate);
-    const groupIds = await this.groupModel
-      .find({ students: new Types.ObjectId(body.userId) }, { _id: 1 })
-      .lean()
-      .exec();
+    const { start, end } = this.getDayRange(body.date);
 
     const schedules = await this.scheduleModel
       .find({
         date: { $gte: start, $lte: end },
+        ...(body.groupId ? { group: new Types.ObjectId(body.groupId) } : {}),
         $or: [
           { students: new Types.ObjectId(body.userId) },
-          ...(groupIds.length > 0
-            ? [{ group: { $in: groupIds.map((group) => group._id) } }]
+          ...(body.groupId
+            ? [{ group: new Types.ObjectId(body.groupId) }]
             : []),
         ],
       })
@@ -233,9 +258,9 @@ export class AttendanceService {
     return schedules[0];
   }
 
-  async getByUser(userId: string) {
+  async getByUser(userId: string, groupId: string) {
     const attendance = await this.attendanceModel
-      .find({ user: userId })
+      .find({ student: userId, group: groupId })
       .populate({
         path: 'schedule',
         select: 'date timeStart timeEnd course room teacher group',
@@ -245,26 +270,50 @@ export class AttendanceService {
     return mapAttendanceResponses(attendance);
   }
 
-  async getByUserForActor(userId: string, actor: AuthenticatedUser) {
-    await this.assertActorCanAccessStudent(actor, userId);
-    return this.getByUser(userId);
+  async getByUserForActor(
+    userId: string,
+    groupIdOrActor: string | AuthenticatedUser | undefined,
+    actor?: AuthenticatedUser,
+  ) {
+    const resolvedGroupId =
+      typeof groupIdOrActor === 'string' ? groupIdOrActor : undefined;
+    const resolvedActor =
+      typeof groupIdOrActor === 'string' ? actor : (groupIdOrActor ?? actor);
+
+    if (!resolvedGroupId) {
+      throw new BadRequestException('groupId is required');
+    }
+
+    if (!resolvedActor) {
+      throw new BadRequestException('Invalid attendance request');
+    }
+
+    await this.assertActorCanAccessGroup(resolvedActor, resolvedGroupId);
+    await this.assertActorCanAccessStudent(
+      resolvedActor,
+      userId,
+      resolvedGroupId,
+    );
+    return this.getByUser(userId, resolvedGroupId);
   }
 
   async markAttendance(body: MarkAttendanceDto, actor?: AuthenticatedUser) {
-    if (!body.userId || !body.date) {
+    if (!body.userId || !body.date || !body.groupId) {
       throw new BadRequestException('Invalid attendance payload');
     }
 
-    await this.assertActorCanAccessStudent(
-      actor as AuthenticatedUser,
-      body.userId,
-    );
+    if (!actor) {
+      throw new BadRequestException('Invalid attendance request');
+    }
+
+    await this.assertActorCanAccessGroup(actor, body.groupId);
+    await this.assertActorCanAccessStudent(actor, body.userId, body.groupId);
 
     const schedule = await this.resolveSchedule(body);
-    await this.ensureStudentIsEnrolled(schedule, body.userId);
+    await this.ensureStudentIsEnrolled(schedule, body.userId, body.groupId);
 
     if (
-      actor?.role === Role.Teacher &&
+      actor.role === Role.Teacher &&
       String(schedule.teacher) !== actor.userId
     ) {
       throw new ForbiddenException(
@@ -272,13 +321,16 @@ export class AttendanceService {
       );
     }
 
+    const normalizedDate = this.normalizeDate(body.date);
     const attendance = await this.attendanceModel
       .findOneAndUpdate(
-        { user: body.userId, schedule: schedule._id },
+        { student: body.userId, group: body.groupId, date: normalizedDate },
         {
           $set: {
             status: body.status,
-            date: new Date(body.date),
+            date: normalizedDate,
+            group: new Types.ObjectId(body.groupId),
+            student: new Types.ObjectId(body.userId),
             schedule: schedule._id,
           },
         },

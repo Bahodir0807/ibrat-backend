@@ -718,13 +718,13 @@ export class PaymentsService {
         actorBranches.includes(bId),
       );
       if (!hasAccess) {
-        throw new NotFoundException(
-          'Студент не найден в вашем филиале',
-        );
+        throw new NotFoundException('Студент не найден в вашем филиале');
       }
     } else if (actor.role === Role.Student) {
       if (studentId !== actor.userId) {
-        throw new ForbiddenException('You are not allowed to view this student\'s payments');
+        throw new ForbiddenException(
+          "You are not allowed to view this student's payments",
+        );
       }
     }
     // Root roles (Owner, Extra) skip ownership check — full access
@@ -785,7 +785,9 @@ export class PaymentsService {
       payment.status === PaymentStatus.Paid ||
       payment.status === PaymentStatus.Debt
     ) {
-      if (Object.keys(dto).some((key) => key !== 'comment' && key !== 'amount')) {
+      if (
+        Object.keys(dto).some((key) => key !== 'comment' && key !== 'amount')
+      ) {
         throw new BadRequestException('Cannot modify locked payment');
       }
     }

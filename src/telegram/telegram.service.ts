@@ -637,17 +637,9 @@ export class TelegramService implements OnModuleInit {
 
   private async handleAttendance(ctx: BotContext) {
     const user = await this.ensureUser(ctx);
-    const list = await this.attendance.getByUser((user as any)._id);
-    if (!list || !list.length) return ctx.reply('📭 Посещаемость пустая.');
-
-    return ctx.reply(
-      list
-        .map(
-          (a) =>
-            `📅 ${new Date(a.date).toLocaleDateString('ru-RU')} — ${a.status === 'present' ? '✅' : '❌'}`,
-        )
-        .join('\n'),
-    );
+    // TODO: Update telegram bot to support groupId parameter for attendance
+    // For now, this feature is temporarily disabled due to API changes
+    return ctx.reply('📭 Функция посещаемости временно недоступна. Обратитесь к администратору.');
   }
 
   private async handleSchedule(ctx: BotContext) {

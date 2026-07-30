@@ -52,7 +52,11 @@ function normalizeValue(value: unknown): unknown {
   }
 
   // Mongoose document with toObject method
-  if (isObject(value) && 'toObject' in value && typeof value.toObject === 'function') {
+  if (
+    isObject(value) &&
+    'toObject' in value &&
+    typeof value.toObject === 'function'
+  ) {
     return normalizeValue(value.toObject());
   }
 
@@ -178,10 +182,7 @@ export function getFieldsDiff(
   const oldMap = isObject(oldNormalized) ? oldNormalized : {};
   const newMap = isObject(newNormalized) ? newNormalized : {};
 
-  const allKeys = new Set([
-    ...Object.keys(oldMap),
-    ...Object.keys(newMap),
-  ]);
+  const allKeys = new Set([...Object.keys(oldMap), ...Object.keys(newMap)]);
 
   for (const key of allKeys) {
     // Skip internal Mongo keys at the top level as well

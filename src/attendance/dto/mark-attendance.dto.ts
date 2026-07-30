@@ -4,6 +4,9 @@ export class MarkAttendanceDto {
   @IsMongoId()
   userId: string;
 
+  @IsMongoId()
+  groupId: string;
+
   @IsOptional()
   @IsMongoId()
   scheduleId?: string;
@@ -11,6 +14,6 @@ export class MarkAttendanceDto {
   @IsDateString()
   date: string;
 
-  @IsIn(['present', 'absent', 'late', 'excused'])
-  status: 'present' | 'absent' | 'late' | 'excused';
+  @IsIn(['PRESENT', 'ABSENT', 'TRIAL'])
+  status: 'PRESENT' | 'ABSENT' | 'TRIAL';
 }

@@ -150,10 +150,10 @@ describe('student auth decoupling', () => {
     await expect(
       service.markAttendance(
         {
+          groupId: objectId(),
           userId: studentId,
-          scheduleId,
           date: '2026-05-20',
-          status: 'present',
+          status: 'PRESENT',
         },
         { userId: objectId(), role: Role.Owner, branchIds: [] },
       ),

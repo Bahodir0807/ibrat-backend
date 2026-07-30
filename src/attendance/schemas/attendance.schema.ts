@@ -1,15 +1,18 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { Document } from 'mongoose';
-import { Types } from 'mongoose';
+import { Document, Types } from 'mongoose';
 import { Schedule } from '../../schedule/schemas/schedule.schema';
-import { Student } from '../../students/schemas/student.schema';
+import { Group } from '../../groups/schemas/group.schema';
+import { User } from '../../users/schemas/user.schema';
 
 export type AttendanceDocument = Attendance & Document;
 
-@Schema()
+@Schema({ timestamps: true })
 export class Attendance {
-  @Prop({ type: Types.ObjectId, ref: Student.name, required: true })
-  user: Types.ObjectId;
+  @Prop({ type: Types.ObjectId, ref: User.name, required: true })
+  student: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: Group.name, required: true })
+  group: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, ref: Schedule.name, required: true })
   schedule: Types.ObjectId;
@@ -17,12 +20,13 @@ export class Attendance {
   @Prop({ required: true })
   date: Date;
 
-  @Prop({ required: true, enum: ['present', 'absent', 'late', 'excused'] })
-  status: 'present' | 'absent' | 'late' | 'excused';
+  @Prop({ required: true, enum: ['PRESENT', 'ABSENT', 'TRIAL'] })
+  status: 'PRESENT' | 'ABSENT' | 'TRIAL';
 }
 
 export const AttendanceSchema = SchemaFactory.createForClass(Attendance);
-AttendanceSchema.index({ user: 1, schedule: 1 }, { unique: true });
-AttendanceSchema.index({ user: 1, date: -1 });
+AttendanceSchema.index({ group: 1, student: 1, date: 1 }, { unique: true });
+AttendanceSchema.index({ student: 1, date: -1 });
+AttendanceSchema.index({ group: 1, date: -1 });
 AttendanceSchema.index({ schedule: 1 });
 AttendanceSchema.index({ status: 1 });
